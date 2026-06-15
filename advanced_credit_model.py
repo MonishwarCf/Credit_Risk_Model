@@ -16,12 +16,10 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.ensemble import RandomForestClassifier
 from xgboost import XGBClassifier
-from sklearn.metrics import (accuracy_score, precision_score, recall_score, 
-                             f1_score, roc_auc_score, confusion_matrix, classification_report)
+from sklearn.metrics import f1_score, roc_auc_score
 
 warnings.filterwarnings('ignore')
 
-# Set up logging for professional tracking
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
@@ -31,84 +29,49 @@ class CreditScoringPipeline:
         self.df = None
         self.best_model = None
         self.preprocessor = None
-        
-        # Ensure output directories exist
-        os.makedirs('outputs', exist_ok=True)
-        os.makedirs('models', exist_ok=True)
-
-    def generate_mock_data(self, n_samples=1000):
-        """Generates mock Indian banking data if no dataset is provided."""
-        logger.info("Generating mock data for the pipeline...")
-        np.random.seed(42)
-        
-        data = {
-            'Age': np.random.randint(21, 60, n_samples),
-            'Gender': np.random.choice(['Male', 'Female'], n_samples),
-            'Marital_Status': np.random.choice(['Single', 'Married'], n_samples),
-            'Education': np.random.choice(['Graduate', 'Post-Graduate', 'Under-Graduate'], n_samples),
-            'Employment_Type': np.random.choice(['Salaried', 'Self-Employed'], n_samples),
-            'Monthly_Income': np.random.randint(20000, 250000, n_samples),
-            'Loan_Amount': np.random.randint(50000, 5000000, n_samples),
-            'Loan_Tenure_Months': np.random.randint(12, 120, n_samples),
-            'Number_of_Credit_Cards': np.random.randint(0, 5, n_samples),
-            'Delayed_Payments': np.random.randint(0, 10, n_samples),
-            'CIBIL_Score': np.random.randint(300, 900, n_samples),
-            'Creditworthy': np.random.choice([0, 1], n_samples, p=[0.3, 0.7]) # 30% default rate
-        }
-        
-        self.df = pd.DataFrame(data)
-        # Feature Engineering: EMI approximation & Debt-to-Income
-        self.df['EMI_Amount'] = self.df['Loan_Amount'] / self.df['Loan_Tenure_Months'] * 1.1 
-        self.df['Debt_to_Income_Ratio'] = self.df['EMI_Amount'] / self.df['Monthly_Income']
-        
-        logger.info(f"Generated {n_samples} records.")
-        return self.df
+        self.script_dir = os.path.dirname(os.path.abspath(__file__))
+        os.makedirs(os.path.join(self.script_dir, 'outputs'), exist_ok=True)
+        os.makedirs(os.path.join(self.script_dir, 'models'), exist_ok=True)
 
     def load_data(self):
         try:
             self.df = pd.read_csv(self.data_path)
+            self.df['total_debt_to_income'] = (self.df['total_outstanding_debt'] + self.df['loan_application_amount']) / self.df['annual_income'].replace(0, 1)
             logger.info(f"Data loaded successfully. Shape: {self.df.shape}")
         except Exception as e:
             logger.error(f"Error loading data: {e}")
             raise
 
     def perform_eda(self):
-        """Generates EDA visualizations and saves them to the outputs folder."""
-        logger.info("Starting Exploratory Data Analysis...")
+        out_dir = os.path.join(self.script_dir, 'outputs')
         
-        # 1. Class Imbalance Check
         plt.figure(figsize=(6,4))
-        sns.countplot(x='Creditworthy', data=self.df)
+        sns.countplot(x='credit_risk', data=self.df)
         plt.title('Target Variable Distribution')
-        plt.savefig('outputs/class_distribution.png')
+        plt.savefig(os.path.join(out_dir, 'class_distribution.png'))
         plt.close()
 
-        # 2. CIBIL Score vs Creditworthiness
         plt.figure(figsize=(8,5))
-        sns.boxplot(x='Creditworthy', y='CIBIL_Score', data=self.df)
-        plt.title('CIBIL Score vs Credit Risk')
-        plt.savefig('outputs/cibil_vs_risk.png')
+        sns.boxplot(x='credit_risk', y='credit_score', data=self.df)
+        plt.title('Credit Score vs Credit Risk')
+        plt.savefig(os.path.join(out_dir, 'credit_score_vs_risk.png'))
         plt.close()
 
-        # 3. Correlation Heatmap (Numerical features only)
-        num_cols = self.df.select_dtypes(include=['int64', 'float64']).columns
+        num_cols = self.df.select_dtypes(include=['int64', 'float64']).drop(columns=['customer_id'], errors='ignore').columns
         plt.figure(figsize=(12,8))
-        sns.heatmap(self.df[num_cols].corr(), annot=True, cmap='coolwarm', fmt=".2f")
+        sns.heatmap(self.df[num_cols].corr(), annot=False, cmap='coolwarm', fmt=".2f")
         plt.title('Feature Correlation Matrix')
-        plt.savefig('outputs/correlation_matrix.png')
+        plt.savefig(os.path.join(out_dir, 'correlation_matrix.png'))
         plt.close()
-        
-        logger.info("EDA completed. Plots saved to 'outputs/' directory.")
 
     def preprocess_data(self):
-        logger.info("Preprocessing data...")
-        X = self.df.drop('Creditworthy', axis=1)
-        y = self.df['Creditworthy']
+        leaked_columns = ['credit_risk', 'customer_id', 'late_payment_count', 'loan_default_history', 'fraud_flag']
+        X = self.df.drop(columns=leaked_columns, errors='ignore')
+        y = self.df['credit_risk']
 
         num_features = X.select_dtypes(include=['int64', 'float64']).columns
         cat_features = X.select_dtypes(include=['object']).columns
 
-        # Pipelines for numerical and categorical features
         num_transformer = Pipeline(steps=[
             ('imputer', SimpleImputer(strategy='median')),
             ('scaler', StandardScaler())
@@ -125,47 +88,43 @@ class CreditScoringPipeline:
                 ('cat', cat_transformer, cat_features)
             ])
 
-        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
-        return X_train, X_test, y_train, y_test
+        return train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
 
     def train_and_evaluate(self, X_train, X_test, y_train, y_test):
-        logger.info("Training multiple models...")
-        
         models = {
             'Logistic Regression': LogisticRegression(class_weight='balanced', random_state=42),
-            'Decision Tree': DecisionTreeClassifier(class_weight='balanced', random_state=42),
-            'Random Forest': RandomForestClassifier(class_weight='balanced', random_state=42),
-            'XGBoost': XGBClassifier(scale_pos_weight=1, random_state=42) # Adjust scale_pos_weight for imbalance
+            'Decision Tree': DecisionTreeClassifier(class_weight='balanced',max_depth=5,random_state=42),
+            'Random Forest': RandomForestClassifier(class_weight='balanced_subsample', random_state=42),
+            'XGBoost': XGBClassifier(scale_pos_weight=1, random_state=42)
         }
 
         best_score = 0
-        results = {}
-
         for name, model in models.items():
             pipeline = Pipeline(steps=[('preprocessor', self.preprocessor), ('classifier', model)])
             pipeline.fit(X_train, y_train)
+            if name == 'Random Forest':
+                feature_names = (pipeline.named_steps['preprocessor']
+                                .get_feature_names_out())
+                importances = pipeline.named_steps['classifier'].feature_importances_
+                
+                # Create a simple list of the most important features
+                feature_imp = pd.Series(importances, index=feature_names).sort_values(ascending=False)
+                print("\nTop 5 features the model is using:")
+                print(feature_imp.head(5))
             
             y_pred = pipeline.predict(X_test)
             y_proba = pipeline.predict_proba(X_test)[:, 1]
 
             roc_auc = roc_auc_score(y_test, y_proba)
             f1 = f1_score(y_test, y_pred)
-            
-            results[name] = {'ROC-AUC': roc_auc, 'F1-Score': f1}
             logger.info(f"{name} - ROC-AUC: {roc_auc:.4f}, F1-Score: {f1:.4f}")
 
-            # Keep track of the best model based on ROC-AUC
             if roc_auc > best_score:
                 best_score = roc_auc
                 self.best_model = pipeline
                 self.best_model_name = name
 
-        logger.info(f"Best Model Selected: {self.best_model_name} with ROC-AUC: {best_score:.4f}")
-
     def hyperparameter_tuning(self, X_train, y_train):
-        """Demonstrates tuning on the Random Forest model."""
-        logger.info("Performing Hyperparameter Tuning on Random Forest...")
-        
         rf_pipeline = Pipeline(steps=[
             ('preprocessor', self.preprocessor),
             ('classifier', RandomForestClassifier(class_weight='balanced', random_state=42))
@@ -179,35 +138,35 @@ class CreditScoringPipeline:
 
         search = RandomizedSearchCV(rf_pipeline, param_grid, cv=3, scoring='roc_auc', n_jobs=-1, n_iter=5, random_state=42)
         search.fit(X_train, y_train)
-        
-        logger.info(f"Best Parameters: {search.best_params_}")
-        self.best_model = search.best_estimator_ # Update best model
+        self.best_model = search.best_estimator_
 
     def save_model(self):
         try:
-            joblib.dump(self.best_model, 'models/credit_risk_model.joblib')
-            logger.info("Model saved to 'models/credit_risk_model.joblib'")
+            full_path = os.path.join(self.script_dir, 'models', 'credit_risk_model.joblib')
+            joblib.dump(self.best_model, full_path)
         except Exception as e:
             logger.error(f"Error saving model: {e}")
 
     def predict(self, applicant_data):
-        """Inference function for a new applicant."""
-        if not self.best_model:
-            self.best_model = joblib.load('models/credit_risk_model.joblib')
-            
+        if self.best_model is None:
+            full_path = os.path.join(self.script_dir, 'models', 'credit_risk_model.joblib')
+            self.best_model = joblib.load(full_path)
+
         df_input = pd.DataFrame([applicant_data])
         
-        # Engineering the same features as training
-        if 'EMI_Amount' not in df_input.columns:
-            df_input['EMI_Amount'] = df_input['Loan_Amount'] / df_input['Loan_Tenure_Months'] * 1.1
-        if 'Debt_to_Income_Ratio' not in df_input.columns:
-            df_input['Debt_to_Income_Ratio'] = df_input['EMI_Amount'] / df_input['Monthly_Income']
+        if 'customer_id' in df_input.columns:
+            df_input = df_input.drop(columns=['customer_id'])
+
+        if 'total_debt_to_income' not in df_input.columns:
+            df_input['total_debt_to_income'] = (df_input.get('total_outstanding_debt', 0) + df_input.get('loan_application_amount', 0)) / df_input.get('annual_income', 1).replace(0, 1)
 
         prob = self.best_model.predict_proba(df_input)[0][1]
         prediction = self.best_model.predict(df_input)[0]
+        print(prediction)
+        print(prob)
         
-        category = "Good Credit Risk" if prediction == 1 else "Bad Credit Risk"
-        recommendation = "Approve" if prediction == 1 else "Reject/Review manually"
+        category = "High Risk" if prob >0.7 else "Low Risk"
+        recommendation = "Reject/Review manually" if prob >0.7 else "Approve"
 
         return {
             "Credit Risk Category": category,
@@ -216,34 +175,36 @@ class CreditScoringPipeline:
         }
 
 if __name__ == "__main__":
-    # Orchestration
-    pipeline = CreditScoringPipeline()
-    
-    # 1. Load or Generate Data
-    pipeline.generate_mock_data(n_samples=2000) 
-    
-    # 2. EDA
+    pipeline = CreditScoringPipeline(data_path="CodeAlpha_Credit_scoring_model\CreditDataSet.csv")
+    """pipeline.load_data()
     pipeline.perform_eda()
-    
-    # 3. Preprocessing
     X_train, X_test, y_train, y_test = pipeline.preprocess_data()
-    
-    # 4. Model Training & Comparison
     pipeline.train_and_evaluate(X_train, X_test, y_train, y_test)
-    
-    # 5. Tuning (Optional, focusing on RF for this example)
     pipeline.hyperparameter_tuning(X_train, y_train)
-    
-    # 6. Save Artifacts
-    pipeline.save_model()
-    
-    # 7. Mock Inference (System test)
+    pipeline.save_model()"""
+
     sample_applicant = {
-        'Age': 28, 'Gender': 'Male', 'Marital_Status': 'Single', 
-        'Education': 'Graduate', 'Employment_Type': 'Salaried',
-        'Monthly_Income': 85000, 'Loan_Amount': 500000, 'Loan_Tenure_Months': 60,
-        'Number_of_Credit_Cards': 2, 'Delayed_Payments': 0, 'CIBIL_Score': 780
-    }
+    'age': 40,
+    'gender': 'Male',
+    'employment_status': 'Unemployed', # Changed: Unemployed is high risk
+    'annual_income': 250000,           # Changed: Significant income drop
+    'account_age_months': 60,
+    'avg_monthly_balance': 2000,       # Changed: Very low savings
+    'num_deposits_per_month': 1,       # Changed: Infrequent activity
+    'avg_deposit_amount': 1000,
+    'debit_card_usage_frequency': 20,  # Changed: High frequency/low balance
+    'debit_card_spending': 3000,
+    'mobile_banking_logins': 1,        # Changed: Low engagement
+    'online_transfer_frequency': 0,
+    'atm_withdrawal_frequency': 8,     # Changed: High ATM usage (often a sign of cash-flow stress)
+    'credit_score': 850,               # Changed: Very low
+    'num_open_loans': 4,               # Changed: Over-leveraged
+    'total_outstanding_debt': 900000,  # Changed: Very high debt
+    'late_payment_count': 1,           # Changed: Poor payment track record
+    'loan_default_history': 1,         # Changed: Historical default is a major red flag
+    'fraud_flag': 0,
+    'loan_application_amount': 500000  # Changed: Asking for a large loan despite high debt
+}
     
     print("\n--- Prediction for New Applicant ---")
     result = pipeline.predict(sample_applicant)

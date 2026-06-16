@@ -2,9 +2,6 @@
 
 
 
-
-\
-
 An end-to-end Machine Learning system designed to automate credit risk assessment for financial institutions. The project combines advanced data preprocessing, feature engineering, ensemble learning, and an interactive Streamlit dashboard to provide accurate and explainable loan approval recommendations.
 
 ---
@@ -280,7 +277,7 @@ Default
 ## Clone Repository
 
 ```bash
-git clone https://github.com/yourusername/Credit_Risk_Intelligence_Engine.git
+git clone https://github.com/MonishwarCf/Credit_Risk_Model/tree/main
 
 cd Credit_Risk_Intelligence_Engine
 ```

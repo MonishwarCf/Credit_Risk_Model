@@ -207,6 +207,6 @@ if __name__ == "__main__":
 }
     
     print("\n--- Prediction for New Applicant ---")
-    result = pipeline.predict(sample_applicant)
+    result = pipeline.predict(sample_applicant) 
     for key, val in result.items():
         print(f"{key}: {val}")

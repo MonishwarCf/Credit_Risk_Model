@@ -472,19 +472,7 @@ pip install -r requirements.txt
 
 ---
 
-# 👨‍💻 Author
 
-**Your Name**
-
-BE Computer Science and Engineering (Artificial Intelligence & Machine Learning)
-
-KPR Institute of Engineering and Technology
-
-GitHub: https://github.com/yourusername
-
-LinkedIn: https://linkedin.com/in/yourprofile
-
----
 
 # 📜 License
 

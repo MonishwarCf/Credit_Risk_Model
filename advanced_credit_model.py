@@ -176,12 +176,12 @@ class CreditScoringPipeline:
 
 if __name__ == "__main__":
     pipeline = CreditScoringPipeline(data_path="CodeAlpha_Credit_scoring_model\CreditDataSet.csv")
-    """pipeline.load_data()
+    pipeline.load_data()
     pipeline.perform_eda()
     X_train, X_test, y_train, y_test = pipeline.preprocess_data()
     pipeline.train_and_evaluate(X_train, X_test, y_train, y_test)
     pipeline.hyperparameter_tuning(X_train, y_train)
-    pipeline.save_model()"""
+    pipeline.save_model()
 
     sample_applicant = {
     'age': 40,
